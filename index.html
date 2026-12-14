@@ -54,6 +54,26 @@
           font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif; }
   #hint.show { display: block; }
   #hint b { color: #2f7a50; }
+  /* ---------- "add to home screen" guide ---------- */
+  #install { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: none; padding: 0 10px calc(10px + env(safe-area-inset-bottom)); }
+  #install.show { display: block; animation: rise .4s ease; }
+  #install .sheet { max-width: 440px; margin: 0 auto; background: #fff; color: #1d2b22; border-radius: 22px;
+                    box-shadow: 0 -6px 40px rgba(20,50,30,.28); overflow: hidden; font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif; }
+  #install .top { display: flex; gap: 12px; align-items: center; padding: 16px 18px 6px; }
+  #install .top img { width: 48px; height: 48px; border-radius: 12px; flex: none; }
+  #install h3 { margin: 0; font: 600 18px Georgia, serif; }
+  #install .sub { margin: 2px 0 0; font-size: 13px; color: #5f7366; }
+  #install ol { list-style: none; margin: 8px 0 0; padding: 0 18px; counter-reset: s; }
+  #install li { counter-increment: s; display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-top: 1px solid #eef3eb; }
+  #install li:first-child { border-top: 0; }
+  #install li::before { content: counter(s); flex: none; width: 24px; height: 24px; border-radius: 12px; background: #2f7a50; color: #fff;
+                        font: 700 12px/24px system-ui, sans-serif; text-align: center; }
+  #install .note { margin: 8px 18px 0; padding: 9px 12px; background: #fff6e0; border-radius: 10px; font-size: 13px; color: #6b5418; }
+  #install .acts { display: flex; gap: 10px; padding: 14px 18px 16px; }
+  #install button { flex: 1; border: 0; border-radius: 999px; padding: 12px; font: 600 15px system-ui, sans-serif; cursor: pointer; }
+  #install .go { background: #2f7a50; color: #fff; }
+  #install .later { background: #eef3eb; color: #2f4d39; }
+  @keyframes rise { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
   @keyframes pop { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
   .setup { max-width: 420px; padding: 24px; background: #fff; border-radius: 16px; color: #1d2b22; line-height: 1.5; }
 </style>
@@ -70,6 +90,11 @@
   <iframe id="app" title="Daily Light" allow="clipboard-write"></iframe>
   <div id="notify"><button id="notifyBtn">🔔 <span id="notifyText"></span></button><button class="x" id="notifyX" aria-label="Close">✕</button></div>
   <div id="hint"></div>
+  <div id="install" role="dialog" aria-live="polite"><div class="sheet">
+    <div class="top"><img src="icon-192.png" alt=""><div><h3 id="instTitle"></h3><p class="sub" id="instSub"></p></div></div>
+    <ol id="instSteps"></ol><div class="note" id="instNote" hidden></div>
+    <div class="acts"><button class="later" id="instLater"></button><button class="go" id="instGo"></button></div>
+  </div></div>
 
 <script>
   const frame = document.getElementById('app');
@@ -77,11 +102,105 @@
   if (!/^https:\/\/script\.google\.com\/.+\/exec/.test(APP_URL)) {
     splash.innerHTML = '<div class="setup"><h2>Almost there</h2><p>Open <b>index.html</b> on GitHub, click the ✏️ pencil, and replace <code>PASTE_YOUR_APP_LINK_HERE</code> with your Apps Script web app link (it ends in <code>/exec</code>). Then click <b>Commit changes</b>.</p></div>';
   } else {
-    document.getElementById('direct').href = APP_URL;
-    frame.src = APP_URL;
+    const q = new URLSearchParams(location.search);
+    const inviteUser = (q.get('u') || '').slice(0, 20), inviteLang = q.get('lang') || '';
+    const extra = new URLSearchParams();
+    if (inviteUser) extra.set('u', inviteUser);
+    if (inviteLang) extra.set('lang', inviteLang);
+    const src = APP_URL + (extra.toString() ? '?' + extra : '');
+    document.getElementById('direct').href = src;
+    frame.src = src;
+    window.DL_INVITE = { welcome: q.has('welcome'), lang: inviteLang };
+    // Keep the address clean, so "Add to Home Screen" saves the plain link.
+    if (location.search) try { history.replaceState(null, '', location.pathname); } catch (e) {}
     frame.addEventListener('load', () => setTimeout(() => splash.classList.add('hide'), 400));
     setTimeout(() => { document.getElementById('help').style.opacity = 1; }, 8000);
   }
+
+  /* ---------------- "Add to home screen" guide ---------------- */
+  window.DL_INSTALL_OPEN = false;
+  (function () {
+    const ua = navigator.userAgent;
+    const inv = window.DL_INVITE || {};
+    const standalone = window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+    if (standalone) return;                                              // already on the home screen
+    const isIOS = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isAndroid = /android/i.test(ua);
+    const isIPad = /ipad/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const inApp = /FBAN|FBAV|Instagram|Line\/|GSA\/|WhatsApp|Snapchat|; wv\)/i.test(ua);
+    const iosOther = isIOS && /CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
+    const samsung = /SamsungBrowser/i.test(ua);
+    const mobile = isIOS || isAndroid;
+    const sw = inv.lang ? inv.lang === 'sw' : /^sw\b/i.test(navigator.language || '');
+    const L = sw ? {
+      title: 'Iweke kwenye skrini ya mwanzo', sub: 'Ifungue kama programu, kwa ikoni yake mwenyewe.',
+      later: 'Baadaye', done: 'Nimemaliza', install: 'Sakinisha', ok: 'Sawa',
+      ios: ['Gusa <b>Share</b> ⬆️ ' + (isIPad ? 'juu kulia' : 'chini ya skrini'), 'Shuka chini, gusa <b>Add to Home Screen</b>', 'Gusa <b>Add</b>, kisha fungua Nuru ya Kila Siku kutoka ikoni mpya'],
+      iosOther: ['Gusa <b>Share</b> ⬆️ kwenye sehemu ya anwani (juu kulia)', 'Gusa <b>Add to Home Screen</b>', 'Gusa <b>Add</b>'],
+      iosOtherNote: 'Usipoona chaguo hili, fungua kiungo hiki katika <b>Safari</b>.',
+      android: ['Gusa <b>⋮</b> juu kulia', 'Gusa <b>Add to Home screen</b> au <b>Install app</b>', 'Gusa <b>Install</b>'],
+      samsung: ['Gusa <b>☰</b> chini kulia', 'Gusa <b>Add page to</b>', 'Chagua <b>Home screen</b>'],
+      native: ['Gusa <b>Sakinisha</b> hapa chini', 'Thibitisha kwa kugusa <b>Install</b>', 'Fungua Nuru ya Kila Siku kutoka ikoni mpya'],
+      inApp: 'Umefungua kiungo ndani ya programu nyingine. Gusa ⋮ au ⬆️ na uchague <b>Open in Safari</b> / <b>Open in Chrome</b> kwanza.',
+      desk: ['Bonyeza <b>Ctrl + D</b> (au <b>⌘ + D</b> kwenye Mac) kuhifadhi ukurasa', 'Kwa matokeo bora, fungua kiungo hiki kwenye simu yako']
+    } : {
+      title: 'Add Daily Light to your home screen', sub: 'Open it like an app, with its own icon.',
+      later: 'Later', done: 'Done', install: 'Install', ok: 'OK',
+      ios: ['Tap <b>Share</b> ⬆️ ' + (isIPad ? 'at the top right' : 'at the bottom of the screen'), 'Scroll down and tap <b>Add to Home Screen</b>', 'Tap <b>Add</b>, then open Daily Light from the new icon'],
+      iosOther: ['Tap <b>Share</b> ⬆️ in the address bar (top right)', 'Tap <b>Add to Home Screen</b>', 'Tap <b>Add</b>'],
+      iosOtherNote: "If you don't see that option, open this link in <b>Safari</b> instead.",
+      android: ['Tap <b>⋮</b> at the top right', 'Tap <b>Add to Home screen</b> or <b>Install app</b>', 'Tap <b>Install</b>'],
+      samsung: ['Tap <b>☰</b> at the bottom right', 'Tap <b>Add page to</b>', 'Choose <b>Home screen</b>'],
+      native: ['Tap <b>Install</b> below', 'Confirm with <b>Install</b>', 'Open Daily Light from the new icon'],
+      inApp: 'This opened inside another app. Tap ⋮ or ⬆️ and choose <b>Open in Safari</b> / <b>Open in Chrome</b> first.',
+      desk: ['Press <b>Ctrl + D</b> (or <b>⌘ + D</b> on a Mac) to bookmark this page', 'For the best experience, open this link on your phone']
+    };
+    const box = document.getElementById('install');
+    const go = document.getElementById('instGo'), later = document.getElementById('instLater');
+    const note = document.getElementById('instNote');
+    let deferred = null;
+    const store = (k, v) => { try { v === undefined ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
+    const read = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+    const steps = list => { document.getElementById('instSteps').innerHTML = list.map(x => '<li><span>' + x + '</span></li>').join(''); };
+    const close = days => { box.classList.remove('show'); window.DL_INSTALL_OPEN = false; if (days) store('dl_install_snooze', String(Date.now() + days * 864e5)); };
+
+    function fill() {
+      document.getElementById('instTitle').textContent = L.title;
+      document.getElementById('instSub').textContent = L.sub;
+      later.textContent = L.later; go.textContent = L.done; note.hidden = true;
+      if (inApp) { steps(isIOS ? L.ios : L.android); note.innerHTML = L.inApp; note.hidden = false; }
+      else if (deferred) { steps(L.native); go.textContent = L.install; }
+      else if (isIOS && iosOther) { steps(L.iosOther); note.innerHTML = L.iosOtherNote; note.hidden = false; }
+      else if (isIOS) {
+        steps(L.ios);
+      }
+      else if (samsung) steps(L.samsung);
+      else if (isAndroid) steps(L.android);
+      else { steps(L.desk); later.style.display = 'none'; go.textContent = L.ok; }
+    }
+    function open() {
+      if (box.classList.contains('show')) return;
+      fill(); box.classList.add('show'); window.DL_INSTALL_OPEN = true;
+      const n = document.getElementById('notify'); if (n) n.classList.remove('show');
+    }
+    go.onclick = async () => {
+      if (deferred) {
+        deferred.prompt();
+        try { const r = await deferred.userChoice; if (r && r.outcome === 'accepted') { store('dl_installed', '1'); close(); return; } } catch (e) {}
+        deferred = null; fill(); return;
+      }
+      store('dl_install_snooze', String(Date.now() + 30 * 864e5)); close();
+    };
+    later.onclick = () => close(3);
+    window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; if (box.classList.contains('show')) fill(); });
+    window.addEventListener('appinstalled', () => { store('dl_installed', '1'); close(); });
+
+    const snoozed = Date.now() < Number(read('dl_install_snooze') || 0);
+    // From an invite link: always show. Otherwise phones get a gentle reminder (not more than every few days).
+    if (inv.welcome) setTimeout(open, 2500);
+    else if (mobile && !snoozed && !read('dl_installed')) setTimeout(open, 6000);
+    window.DL_SHOW_INSTALL = open;
+  })();
 
   /* ---------------- Phone notifications (OneSignal) ---------------- */
   (function () {
@@ -96,14 +215,17 @@
     const snooze = days => { try { localStorage.setItem('dl_notify_snooze', String(Date.now() + days * 864e5)); } catch (e) {} };
     const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const standalone = window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-    const show = on => box.classList.toggle('show', on && !snoozed());
+    const show = on => box.classList.toggle('show', on && !snoozed() && !window.DL_INSTALL_OPEN);
 
     document.getElementById('notifyX').onclick = () => { snooze(7); show(false); hint.classList.remove('show'); };
     hint.onclick = () => hint.classList.remove('show');
 
     // iPhone in Safari (not opened from the home-screen icon): explain how to enable.
     if (isIOS && !standalone) {
-      document.getElementById('notifyBtn').onclick = () => { hint.innerHTML = L.ios; hint.classList.add('show'); };
+      document.getElementById('notifyBtn').onclick = () => {
+        if (window.DL_SHOW_INSTALL) { box.classList.remove('show'); window.DL_SHOW_INSTALL(); return; }
+        hint.innerHTML = L.ios; hint.classList.add('show');
+      };
       setTimeout(() => show(true), 4000);
       return;
     }
