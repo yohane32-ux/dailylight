@@ -4,10 +4,13 @@
 <meta charset="utf-8">
 <!-- ===================================================================
      DAILY LIGHT · NURU YA KILA SIKU — front door page
-     STEP: paste your Apps Script web app link (ends in /exec) below.
+     STEP 1: paste your Apps Script web app link (ends in /exec) below.
+     (OneSignal App ID for phone notifications is already filled in.)
      =================================================================== -->
 <script>
-  const APP_URL = 'https://script.google.com/macros/s/AKfycby6wZ401v8vQjzJ-Xk4mpvl5wBKHrP1KU5qB54nDXaKH0FZmlWVvjbS8hspKVy0OzCJ/exec';
+  const APP_URL = 'PASTE_YOUR_APP_LINK_HERE';
+  const ONESIGNAL_APP_ID = '9ac4bb13-e34c-49fb-9392-9e05f497ae4c';
+  const ONESIGNAL_SAFARI_ID = 'web.onesignal.auto.261dc44c-6b5c-4882-ba5f-51ef0736d918';
 </script>
 
 <title>Daily Light · Nuru ya Kila Siku</title>
@@ -38,6 +41,20 @@
   #splash .help { margin-top: 26px; font-size: 13px; color: #4a5e50; opacity: 0; transition: opacity .4s; }
   #splash .help a { color: #2f7a50; font-weight: 600; }
   .hide { opacity: 0; pointer-events: none; }
+  /* ---------- notification button ---------- */
+  #notify { position: fixed; left: 50%; transform: translateX(-50%); z-index: 3;
+            bottom: calc(86px + env(safe-area-inset-bottom)); display: none; align-items: center; gap: 4px;
+            background: #2f7a50; color: #fff; border-radius: 999px; box-shadow: 0 8px 24px rgba(25,60,35,.3);
+            font: 600 14px system-ui, -apple-system, 'Segoe UI', sans-serif; white-space: nowrap; }
+  #notify.show { display: flex; animation: pop .35s ease; }
+  #notify button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 11px 6px 11px 16px; }
+  #notify .x { padding: 11px 14px 11px 6px; opacity: .75; font-size: 16px; }
+  #hint { position: fixed; inset: auto 12px calc(140px + env(safe-area-inset-bottom)); z-index: 4; display: none;
+          background: #fff; color: #1d2b22; border-radius: 16px; padding: 16px 18px; box-shadow: 0 12px 34px rgba(0,0,0,.25);
+          font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif; }
+  #hint.show { display: block; }
+  #hint b { color: #2f7a50; }
+  @keyframes pop { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
   .setup { max-width: 420px; padding: 24px; background: #fff; border-radius: 16px; color: #1d2b22; line-height: 1.5; }
 </style>
 </head>
@@ -51,6 +68,8 @@
     </div>
   </div>
   <iframe id="app" title="Daily Light" allow="clipboard-write"></iframe>
+  <div id="notify"><button id="notifyBtn">🔔 <span id="notifyText"></span></button><button class="x" id="notifyX" aria-label="Close">✕</button></div>
+  <div id="hint"></div>
 
 <script>
   const frame = document.getElementById('app');
@@ -63,6 +82,65 @@
     frame.addEventListener('load', () => setTimeout(() => splash.classList.add('hide'), 400));
     setTimeout(() => { document.getElementById('help').style.opacity = 1; }, 8000);
   }
+
+  /* ---------------- Phone notifications (OneSignal) ---------------- */
+  (function () {
+    if (!/^[0-9a-f-]{36}$/i.test(ONESIGNAL_APP_ID)) return;           // not set up yet
+    const sw = /^sw\b/i.test(navigator.language || '');
+    const L = sw
+      ? { on: 'Washa arifa', ios: 'Kupata arifa kwenye iPhone: gusa <b>Shiriki ⬆️</b>, kisha <b>Ongeza kwenye Skrini ya Mwanzo</b>. Fungua programu kutoka ikoni mpya, kisha gusa 🔔.', ok: 'Sawa' }
+      : { on: 'Turn on notifications', ios: 'To get notifications on iPhone: tap <b>Share ⬆️</b>, then <b>Add to Home Screen</b>. Open the app from the new icon, then tap 🔔.', ok: 'OK' };
+    const box = document.getElementById('notify'), hint = document.getElementById('hint');
+    document.getElementById('notifyText').textContent = L.on;
+    const snoozed = () => { try { return Date.now() < Number(localStorage.getItem('dl_notify_snooze') || 0); } catch (e) { return false; } };
+    const snooze = days => { try { localStorage.setItem('dl_notify_snooze', String(Date.now() + days * 864e5)); } catch (e) {} };
+    const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const standalone = window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+    const show = on => box.classList.toggle('show', on && !snoozed());
+
+    document.getElementById('notifyX').onclick = () => { snooze(7); show(false); hint.classList.remove('show'); };
+    hint.onclick = () => hint.classList.remove('show');
+
+    // iPhone in Safari (not opened from the home-screen icon): explain how to enable.
+    if (isIOS && !standalone) {
+      document.getElementById('notifyBtn').onclick = () => { hint.innerHTML = L.ios; hint.classList.add('show'); };
+      setTimeout(() => show(true), 4000);
+      return;
+    }
+
+    const base = location.pathname.replace(/[^/]*$/, '');               // e.g. /dailylight/
+    const s = document.createElement('script');
+    s.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';
+    s.defer = true;
+    document.head.appendChild(s);
+    window.OneSignalDeferred = window.OneSignalDeferred || [];
+    OneSignalDeferred.push(async function (OneSignal) {
+      try {
+        await OneSignal.init({
+          appId: ONESIGNAL_APP_ID,
+          safari_web_id: ONESIGNAL_SAFARI_ID,
+          serviceWorkerPath: base.slice(1) + 'OneSignalSDKWorker.js',
+          serviceWorkerParam: { scope: base }
+        });
+      } catch (e) { console.warn('OneSignal init failed', e); return; }
+      const refresh = () => {
+        const supported = OneSignal.Notifications.isPushSupported();
+        const subscribed = OneSignal.User.PushSubscription.optedIn;
+        const denied = (window.Notification && Notification.permission === 'denied');
+        show(supported && !subscribed && !denied);
+      };
+      document.getElementById('notifyBtn').onclick = async () => {
+        try {
+          await OneSignal.Notifications.requestPermission();
+          if (OneSignal.Notifications.permission && !OneSignal.User.PushSubscription.optedIn) await OneSignal.User.PushSubscription.optIn();
+        } catch (e) { console.warn(e); }
+        refresh();
+      };
+      OneSignal.Notifications.addEventListener('permissionChange', refresh);
+      OneSignal.User.PushSubscription.addEventListener('change', refresh);
+      setTimeout(refresh, 2500);
+    });
+  })();
 </script>
 </body>
 </html>
